@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,8 +35,27 @@ type fakePcf struct {
 	created  []models.AppSessionContext
 	raw      []string // raw request bodies of the creates and patches
 	patches  []map[string]any
-	deletes  []string
-	rejectOn int // status the PCF answers to a create, 0 = accept
+	patched  []string // app session id of each patch
+	deletes  []string // app session id of each delete
+	rejectOn int      // status the PCF answers to a create, 0 = accept
+}
+
+// The PCF names every app session it creates (TS 29.514 clause 4.2.2.2), so the fake gives each create its own
+// id, sess-1, sess-2, and so on in the order of the creates. A test can then tell which session was deleted.
+func fakeSessionId(n int) string { return "sess-" + strconv.Itoa(n) }
+
+// wantDeleted checks that the PCF was asked to delete exactly these app sessions, each once, in any order.
+func (p *fakePcf) wantDeleted(t *testing.T, ids ...string) {
+	t.Helper()
+	p.mu.Lock()
+	got := slices.Clone(p.deletes)
+	p.mu.Unlock()
+	slices.Sort(got)
+	want := slices.Clone(ids)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("PCF deletes = %v, want %v", got, want)
+	}
 }
 
 func newFakePcf(t *testing.T) *fakePcf {
@@ -67,7 +87,7 @@ func newFakePcf(t *testing.T) *fakePcf {
 		p.created = append(p.created, asc)
 		p.raw = append(p.raw, string(body))
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Location", "http://"+r.Host+base+"/sess-1")
+		w.Header().Set("Location", "http://"+r.Host+base+"/"+fakeSessionId(len(p.created)))
 		w.WriteHeader(http.StatusCreated)
 		if _, werr := w.Write(body); werr != nil {
 			t.Error(werr)
@@ -90,6 +110,7 @@ func newFakePcf(t *testing.T) *fakePcf {
 		}
 		p.mu.Lock()
 		p.patches = append(p.patches, patch)
+		p.patched = append(p.patched, r.PathValue("id"))
 		p.raw = append(p.raw, string(body))
 		p.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -217,16 +238,18 @@ func TestAudioVideoPatchDeleteLifecycle(t *testing.T) {
 		!strings.Contains(last, "permit in 17 from 10.45.0.2 49190 to any") {
 		t.Errorf("patch body (must not contain nulls, which a merge patch treats as removals): %s", last)
 	}
-	if len(pcf.patches) != 1 {
-		t.Errorf("PCF got %d patches", len(pcf.patches))
+	// the patch goes to the latest session of the UE, the video call's
+	if !slices.Equal(pcf.patched, []string{fakeSessionId(2)}) {
+		t.Errorf("PCF patched %v, want only %s", pcf.patched, fakeSessionId(2))
 	}
 
 	rec = post(engine, "/api/nf/deletePDU", `{"fromUEMSISDN":"55510"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 2 || len(afContext.AF_Self().SessionsOf("55510")) != 0 {
-		t.Errorf("deletes=%v remaining=%d", pcf.deletes, len(afContext.AF_Self().SessionsOf("55510")))
+	pcf.wantDeleted(t, fakeSessionId(1), fakeSessionId(2))
+	if got := len(afContext.AF_Self().SessionsOf("55510")); got != 0 {
+		t.Errorf("AF sessions left = %d", got)
 	}
 	if rec = post(engine, "/api/nf/deletePDU", `{"fromUEMSISDN":"55510"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("second delete: status %d, want 404", rec.Code)
@@ -337,9 +360,9 @@ func TestCallbacks(t *testing.T) {
 		n := len(pcf.deletes)
 		pcf.mu.Unlock()
 		if n > 0 {
-			return
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Error("AF did not delete the terminated context at the PCF")
+	pcf.wantDeleted(t, fakeSessionId(1))
 }

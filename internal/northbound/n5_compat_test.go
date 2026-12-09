@@ -30,6 +30,10 @@ const (
 	n5Msisdn    = "55510"
 	n5AudioPort = 49170
 	n5VideoPort = 49180
+	// RTCP ports the SDP names with a=rtcp (RFC 3605). They are not the RTP port + 1, so that a test that
+	// sends them can tell them from the defaults.
+	n5AudioRtcpPort = 49175
+	n5VideoRtcpPort = 49185
 )
 
 var sessionIdInUri = regexp.MustCompile(`/app-sessions/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -53,12 +57,11 @@ func n5Flow(fNum, port int, bandwidth, usage string) map[string]any {
 }
 
 // n5Component is a media component with an RTP flow and, on the next fNum, its RTCP flow at 128 Kbps.
-// The RTCP port is the RTP port + 1 unless the P-CSCF names it, which is also what the n5 proxy did.
 //
 // Differs from n5: n5 keyed the components and sub components "0" and "1" and gave every component
 // medCompN 1, so the PCF, which keys the rules of a session by "<medCompN>-<fNum>", could not tell the
 // audio flows from the video ones. The AF numbers both from 1 and keys them by their number.
-func n5Component(medCompN int, medType, qosReference string, rtpPort int, rtpBandwidth string) map[string]any {
+func n5Component(medCompN int, medType, qosReference string, rtpPort, rtcpPort int, rtpBandwidth string) map[string]any {
 	return map[string]any{
 		"medCompN":     float64(medCompN),
 		"qosReference": qosReference,
@@ -66,17 +69,20 @@ func n5Component(medCompN int, medType, qosReference string, rtpPort int, rtpBan
 		"codecs":       []any{"downlink\noffer\n", "uplink\nanswer\n"},
 		"medSubComps": map[string]any{
 			"1": n5Flow(1, rtpPort, rtpBandwidth, "NO_INFO"),
-			"2": n5Flow(2, rtpPort+1, "128 Kbps", "RTCP"),
+			"2": n5Flow(2, rtcpPort, "128 Kbps", "RTCP"),
 		},
 	}
 }
 
-func n5AudioComponent() map[string]any {
-	return n5Component(1, "AUDIO", "qosVoNR", n5AudioPort, "128 Kbps")
+// The RTCP port is the RTP port + 1 unless the P-CSCF names it (RFC 3550 clause 11), which is also what
+// the n5 proxy did.
+
+func n5AudioComponent(rtcpPort int) map[string]any {
+	return n5Component(1, "AUDIO", "qosVoNR", n5AudioPort, rtcpPort, "128 Kbps")
 }
 
-func n5VideoComponent() map[string]any {
-	return n5Component(2, "VIDEO", "qosViNR", n5VideoPort, "2048 Kbps")
+func n5VideoComponent(rtcpPort int) map[string]any {
+	return n5Component(2, "VIDEO", "qosViNR", n5VideoPort, rtcpPort, "2048 Kbps")
 }
 
 // n5Request is the app session the AF should create for a call with the given media components.
@@ -179,7 +185,7 @@ func TestAudioCallMatchesN5(t *testing.T) {
 		t.Fatalf("create audio: status %d body %s", rec.Code, rec.Body)
 	}
 
-	want := n5Request(n5AudioComponent())
+	want := n5Request(n5AudioComponent(n5AudioPort + 1))
 	if d := diff("$", want, actualRequest(t, pcf.raw[0])); len(d) != 0 {
 		t.Errorf("the AF's audio request differs from what n5 sent beyond the listed differences:\n  %s", strings.Join(d, "\n  "))
 	}
@@ -195,31 +201,33 @@ func TestVideoCallMatchesN5(t *testing.T) {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
 	}
 
-	want := n5Request(n5AudioComponent(), n5VideoComponent())
+	want := n5Request(n5AudioComponent(n5AudioPort+1), n5VideoComponent(n5VideoPort+1))
 	if d := diff("$", want, actualRequest(t, pcf.raw[0])); len(d) != 0 {
 		t.Errorf("the AF's video request differs from what n5 sent beyond the listed differences:\n  %s", strings.Join(d, "\n  "))
 	}
 }
 
-// Explicit RTCP ports, as the P-CSCF sends them when the SDP names them, end up in the RTCP flows.
+// Explicit RTCP ports, as the P-CSCF sends them when the SDP names them, end up in the RTCP flows instead of
+// the RTP port + 1.
 func TestExplicitRtcpPortsMatchN5(t *testing.T) {
 	pcf := newFakePcf(t)
 	engine := setup(t, pcf.URL)
 
 	rec := post(engine, "/api/nf/createPDUVideo", `{"fromUEIP":"`+n5UeIp+`","fromUEAUDIOPORT":"`+strconv.Itoa(n5AudioPort)+
-		`","fromUERTCPPORT":"`+strconv.Itoa(n5AudioPort+1)+`","fromUEVIDEOPORT":"`+strconv.Itoa(n5VideoPort)+
-		`","fromUEVIDEORTCPPORT":"`+strconv.Itoa(n5VideoPort+1)+`","fromUEMSISDN":"`+n5Msisdn+`"}`)
+		`","fromUERTCPPORT":"`+strconv.Itoa(n5AudioRtcpPort)+`","fromUEVIDEOPORT":"`+strconv.Itoa(n5VideoPort)+
+		`","fromUEVIDEORTCPPORT":"`+strconv.Itoa(n5VideoRtcpPort)+`","fromUEMSISDN":"`+n5Msisdn+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
 	}
-	if d := diff("$", n5Request(n5AudioComponent(), n5VideoComponent()), actualRequest(t, pcf.raw[0])); len(d) != 0 {
+	want := n5Request(n5AudioComponent(n5AudioRtcpPort), n5VideoComponent(n5VideoRtcpPort))
+	if d := diff("$", want, actualRequest(t, pcf.raw[0])); len(d) != 0 {
 		t.Errorf("explicit RTCP ports:\n  %s", strings.Join(d, "\n  "))
 	}
 }
 
 // The comparison must be able to fail, or the tests above prove nothing.
 func TestN5ComparisonDetectsChanges(t *testing.T) {
-	want := n5Request(n5AudioComponent())
+	want := n5Request(n5AudioComponent(n5AudioPort + 1))
 	cases := map[string]func(asc map[string]any){
 		"QoS reference": func(asc map[string]any) {
 			asc["medComponents"].(map[string]any)["1"].(map[string]any)["qosReference"] = "qosOther"
@@ -237,14 +245,14 @@ func TestN5ComparisonDetectsChanges(t *testing.T) {
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			got := n5Request(n5AudioComponent()) // a fresh copy to mutate
+			got := n5Request(n5AudioComponent(n5AudioPort + 1)) // a fresh copy to mutate
 			mutate(got["ascReqData"].(map[string]any))
 			if d := diff("$", want, got); len(d) == 0 {
 				t.Error("the comparison did not notice the change")
 			}
 		})
 	}
-	if d := diff("$", want, n5Request(n5AudioComponent())); len(d) != 0 {
+	if d := diff("$", want, n5Request(n5AudioComponent(n5AudioPort+1))); len(d) != 0 {
 		t.Errorf("identical documents compare as different: %v", d)
 	}
 }

@@ -75,8 +75,9 @@ func TestPcscfMobileOriginatedAudioCall(t *testing.T) {
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(callerMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("delete: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 1 || len(afContext.AF_Self().SessionsOf(callerMsisdn)) != 0 {
-		t.Errorf("PCF deletes=%v, AF sessions left=%d", pcf.deletes, len(afContext.AF_Self().SessionsOf(callerMsisdn)))
+	pcf.wantDeleted(t, fakeSessionId(1))
+	if got := len(afContext.AF_Self().SessionsOf(callerMsisdn)); got != 0 {
+		t.Errorf("AF sessions left = %d", got)
 	}
 }
 
@@ -93,9 +94,7 @@ func TestPcscfMobileOriginatedVideoCall(t *testing.T) {
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(callerMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("delete: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 1 {
-		t.Errorf("PCF deletes = %v", pcf.deletes)
-	}
+	pcf.wantDeleted(t, fakeSessionId(1))
 }
 
 // The callee's leg of a video call: the same request as the caller's, for the callee's address and number, and
@@ -103,9 +102,6 @@ func TestPcscfMobileOriginatedVideoCall(t *testing.T) {
 func TestPcscfMobileTerminatedVideoCall(t *testing.T) {
 	pcf := newFakePcf(t)
 	engine := setup(t, pcf.URL)
-	for _, s := range afContext.AF_Self().SessionsOf(calleeMsisdn) {
-		afContext.AF_Self().RemoveSession(s.Msisdn, s.CallbackId)
-	}
 
 	if rec := post(engine, pathCreatePDUVideo, pcscfVideoBody(calleeIp, "49172", "49182", calleeMsisdn)); rec.Code != http.StatusCreated {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
@@ -129,8 +125,9 @@ func TestPcscfMobileTerminatedVideoCall(t *testing.T) {
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(calleeMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("delete: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 1 || len(afContext.AF_Self().SessionsOf(calleeMsisdn)) != 0 {
-		t.Errorf("PCF deletes=%v, AF sessions left=%d", pcf.deletes, len(afContext.AF_Self().SessionsOf(calleeMsisdn)))
+	pcf.wantDeleted(t, fakeSessionId(1))
+	if got := len(afContext.AF_Self().SessionsOf(calleeMsisdn)); got != 0 {
+		t.Errorf("AF sessions left = %d", got)
 	}
 }
 
@@ -155,8 +152,10 @@ func TestPcscfMobileTerminatedCallAsksOnEveryAnswer(t *testing.T) {
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(calleeMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("delete: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 2 || len(afContext.AF_Self().SessionsOf(calleeMsisdn)) != 0 {
-		t.Errorf("PCF deletes=%v, AF sessions left=%d: every session of the call has to go", pcf.deletes, len(afContext.AF_Self().SessionsOf(calleeMsisdn)))
+	// each session of the call has to go, and each only once
+	pcf.wantDeleted(t, fakeSessionId(1), fakeSessionId(2))
+	if got := len(afContext.AF_Self().SessionsOf(calleeMsisdn)); got != 0 {
+		t.Errorf("AF sessions left = %d", got)
 	}
 }
 
@@ -164,11 +163,8 @@ func TestPcscfMobileTerminatedCallAsksOnEveryAnswer(t *testing.T) {
 func TestPcscfTwoPartyCallKeepsTheLegsApart(t *testing.T) {
 	pcf := newFakePcf(t)
 	engine := setup(t, pcf.URL)
-	// the setup only clears the number it knows
-	for _, s := range afContext.AF_Self().SessionsOf(calleeMsisdn) {
-		afContext.AF_Self().RemoveSession(s.Msisdn, s.CallbackId)
-	}
 
+	// the caller's session is sess-1 and the callee's sess-2
 	if rec := post(engine, pathCreatePDUAudio, pcscfAudioBody(callerIp, "49170", callerMsisdn)); rec.Code != http.StatusCreated {
 		t.Fatalf("caller: status %d body %s", rec.Code, rec.Body)
 	}
@@ -182,15 +178,14 @@ func TestPcscfTwoPartyCallKeepsTheLegsApart(t *testing.T) {
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(callerMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("end of the caller's leg: status %d body %s", rec.Code, rec.Body)
 	}
+	pcf.wantDeleted(t, fakeSessionId(1))
 	if got := len(afContext.AF_Self().SessionsOf(calleeMsisdn)); got != 1 {
 		t.Errorf("the callee's session was removed with the caller's: %d left", got)
 	}
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(calleeMsisdn)); rec.Code != http.StatusOK {
 		t.Fatalf("end of the callee's leg: status %d body %s", rec.Code, rec.Body)
 	}
-	if len(pcf.deletes) != 2 {
-		t.Errorf("PCF deletes = %v, want both sessions", pcf.deletes)
-	}
+	pcf.wantDeleted(t, fakeSessionId(1), fakeSessionId(2))
 }
 
 // The P-CSCF resets its variables before reading the SDP, so a video call whose SDP has no audio line is
@@ -218,10 +213,8 @@ func TestPcscfVideoCallWithoutAnAudioLine(t *testing.T) {
 func TestPcscfMsisdnsOfTheDeploymentAreAccepted(t *testing.T) {
 	pcf := newFakePcf(t)
 	engine := setup(t, pcf.URL)
-	for _, msisdn := range []string{"9000000000", "9000000399", "55510"} {
-		for _, s := range afContext.AF_Self().SessionsOf(msisdn) {
-			afContext.AF_Self().RemoveSession(s.Msisdn, s.CallbackId)
-		}
+	msisdns := []string{"9000000000", "9000000399", "55510"}
+	for _, msisdn := range msisdns {
 		if rec := post(engine, pathCreatePDUAudio, pcscfAudioBody(callerIp, "49170", msisdn)); rec.Code != http.StatusCreated {
 			t.Errorf("MSISDN %s: status %d body %s", msisdn, rec.Code, rec.Body)
 		}
@@ -229,6 +222,8 @@ func TestPcscfMsisdnsOfTheDeploymentAreAccepted(t *testing.T) {
 			t.Errorf("MSISDN %s: delete status %d body %s", msisdn, rec.Code, rec.Body)
 		}
 	}
+	// one session per number, each deleted once
+	pcf.wantDeleted(t, fakeSessionId(1), fakeSessionId(2), fakeSessionId(3))
 }
 
 // The PCF's tests replay these requests through the PCF (pcf/policyauthorization/af_ims_contract_test.go),
