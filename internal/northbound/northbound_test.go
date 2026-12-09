@@ -121,13 +121,24 @@ func setup(t *testing.T, pcfUri string) *gin.Engine {
 	}
 	self := afContext.AF_Self()
 	afContext.InitAfContext(self)
-	for _, s := range self.SessionsOf("55510") {
-		self.RemoveSession(s.Msisdn, s.CallbackId)
-	}
+	clearSessions(self)
+	t.Cleanup(func() { clearSessions(self) })
 	engine := gin.New()
 	AddService(engine, "")
 	callback.AddService(engine)
 	return engine
+}
+
+// testMsisdns are the numbers the tests call with. The AF context is shared by the whole package, so a test that
+// leaves a session behind would make a later one try to delete it at a PCF that is no longer there.
+var testMsisdns = []string{"55510", "9000000000", "9000000001", "9000000002", "9000000399"}
+
+func clearSessions(self *afContext.AFContext) {
+	for _, msisdn := range testMsisdns {
+		for _, s := range self.SessionsOf(msisdn) {
+			self.RemoveSession(s.Msisdn, s.CallbackId)
+		}
+	}
 }
 
 func post(engine *gin.Engine, path, body string) *httptest.ResponseRecorder {
