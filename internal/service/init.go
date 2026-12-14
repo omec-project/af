@@ -140,11 +140,9 @@ func (af *AF) Start() error {
 	defer cancel()
 
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		nfregistration.StartNfRegistrationService(ctx)
-	}()
+	})
 
 	serverErr := make(chan error, 3)
 	go func() {
