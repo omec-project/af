@@ -76,10 +76,10 @@ func HTTPEventNotification(c *gin.Context) {
 		return
 	}
 	metrics.IncNotification(metrics.NotifEvent, metrics.ResultSuccess)
-	for _, ev := range notif.EvNotifs {
-		logger.CallbackLog.Infof("event %s for app session %s (MSISDN %s)", ev.Event, session.AppSessionId, session.Msisdn)
+	for _, ev := range notif.GetEvNotifs() {
+		logger.CallbackLog.Infof("event %s for app session %s (MSISDN %s)", ev.GetEvent(), session.AppSessionId, session.Msisdn)
 	}
-	if len(notif.EvNotifs) == 0 {
+	if len(notif.GetEvNotifs()) == 0 {
 		logger.CallbackLog.Infof("notification without events for app session %s (MSISDN %s)", session.AppSessionId, session.Msisdn)
 	}
 	c.Status(http.StatusNoContent)
@@ -98,7 +98,7 @@ func HTTPTerminationRequest(c *gin.Context) {
 	}
 	metrics.IncNotification(metrics.NotifTerminate, metrics.ResultSuccess)
 	logger.CallbackLog.Infof("termination request (%s) for app session %s (MSISDN %s)",
-		info.TermCause, session.AppSessionId, session.Msisdn)
+		info.GetTermCause(), session.AppSessionId, session.Msisdn)
 
 	afContext.AF_Self().RemoveSession(session.Msisdn, session.CallbackId)
 	c.Status(http.StatusNoContent)

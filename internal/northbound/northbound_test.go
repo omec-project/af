@@ -188,15 +188,15 @@ func TestAudioVideoPatchDeleteLifecycle(t *testing.T) {
 			t.Errorf("create body lacks %s: %s", key, pcf.raw[0])
 		}
 	}
-	req := pcf.created[0].AscReqData.Get()
+	req, _ := pcf.created[0].GetAscReqDataOk()
 	if req.GetGpsi() != "msisdn-55510" || req.GetUeIpv4() != "10.45.0.2" || req.GetDnn() != "ims" {
 		t.Errorf("unexpected req data: gpsi=%s ue=%s dnn=%s", req.GetGpsi(), req.GetUeIpv4(), req.GetDnn())
 	}
-	if req.SuppFeat == "" || !strings.Contains(req.NotifUri, afContext.CallbackBasePath+"/") {
-		t.Errorf("mandatory IEs wrong: suppFeat=%q notifUri=%q", req.SuppFeat, req.NotifUri)
+	if req.GetSuppFeat() == "" || !strings.Contains(req.GetNotifUri(), afContext.CallbackBasePath+"/") {
+		t.Errorf("mandatory IEs wrong: suppFeat=%q notifUri=%q", req.GetSuppFeat(), req.GetNotifUri())
 	}
-	if req.EvSubsc == nil || req.EvSubsc.GetNotifUri() != req.NotifUri {
-		t.Errorf("evSubsc must carry the notifUri: %+v", req.EvSubsc)
+	if evSubsc, ok := req.GetEvSubscOk(); !ok || evSubsc.GetNotifUri() != req.GetNotifUri() {
+		t.Errorf("evSubsc must carry the notifUri: %+v", evSubsc)
 	}
 	comps := req.GetMedComponents()
 	if len(comps) != 1 {
@@ -207,12 +207,13 @@ func TestAudioVideoPatchDeleteLifecycle(t *testing.T) {
 		t.Errorf("audio component: %+v", audio)
 	}
 	subs := audio.GetMedSubComps()
-	if got := subs["1"].FDescs; len(got) != 2 || got[0] != "permit out 17 from any to 10.45.0.2 49170" ||
+	rtp := subs["1"]
+	if got := rtp.GetFDescs(); len(got) != 2 || got[0] != "permit out 17 from any to 10.45.0.2 49170" ||
 		got[1] != "permit in 17 from 10.45.0.2 49170 to any" {
 		t.Errorf("RTP flow descriptions: %v", got)
 	}
 	rtcp := subs["2"]
-	if got := rtcp.FDescs; len(got) != 2 || got[0] != "permit out 17 from any to 10.45.0.2 49171" ||
+	if got := rtcp.GetFDescs(); len(got) != 2 || got[0] != "permit out 17 from any to 10.45.0.2 49171" ||
 		rtcp.GetFlowUsage() != models.FLOWUSAGE_RTCP {
 		t.Errorf("RTCP flow (default port+1): %v usage=%v", got, rtcp.GetFlowUsage())
 	}
@@ -222,7 +223,8 @@ func TestAudioVideoPatchDeleteLifecycle(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
 	}
-	if n := len(pcf.created[1].AscReqData.Get().GetMedComponents()); n != 2 {
+	video, _ := pcf.created[1].GetAscReqDataOk()
+	if n := len(video.GetMedComponents()); n != 2 {
 		t.Errorf("video call should carry audio and video components, got %d", n)
 	}
 	if got := len(afContext.AF_Self().SessionsOf("55510")); got != 2 {
@@ -335,7 +337,8 @@ func TestCallbacks(t *testing.T) {
 	if rec := post(engine, pathCreatePDUAudio, `{"fromUEIP":"10.45.0.2","fromUEAUDIOPORT":"49170","fromUEMSISDN":"55510"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
-	notifUri := pcf.created[0].AscReqData.Get().NotifUri
+	created, _ := pcf.created[0].GetAscReqDataOk()
+	notifUri := created.GetNotifUri()
 	path := notifUri[strings.Index(notifUri, afContext.CallbackBasePath):]
 
 	if rec := post(engine, path+"/notify", `{"evSubsUri":"x","evNotifs":[{"event":"QOS_NOTIF","flows":[{"medCompN":1}]}]}`); rec.Code != http.StatusNoContent {

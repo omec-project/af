@@ -66,7 +66,7 @@ func TestPcscfMobileOriginatedAudioCall(t *testing.T) {
 	if got := len(pcf.created); got != 1 {
 		t.Fatalf("PCF got %d app sessions, want 1", got)
 	}
-	req := pcf.created[0].AscReqData.Get()
+	req, _ := pcf.created[0].GetAscReqDataOk()
 	if req.GetGpsi() != "msisdn-"+callerMsisdn || req.GetUeIpv4() != callerIp {
 		t.Errorf("the session is not for the caller: gpsi=%s ue=%s", req.GetGpsi(), req.GetUeIpv4())
 	}
@@ -88,7 +88,8 @@ func TestPcscfMobileOriginatedVideoCall(t *testing.T) {
 	if rec := post(engine, pathCreatePDUVideo, pcscfVideoBody(callerIp, "49170", "49180", callerMsisdn)); rec.Code != http.StatusCreated {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
 	}
-	if n := len(pcf.created[0].AscReqData.Get().GetMedComponents()); n != 2 {
+	req, _ := pcf.created[0].GetAscReqDataOk()
+	if n := len(req.GetMedComponents()); n != 2 {
 		t.Errorf("a video call carries audio and video, got %d media components", n)
 	}
 	if rec := post(engine, pathDeletePDU, pcscfDeleteBody(callerMsisdn)); rec.Code != http.StatusOK {
@@ -106,14 +107,14 @@ func TestPcscfMobileTerminatedVideoCall(t *testing.T) {
 	if rec := post(engine, pathCreatePDUVideo, pcscfVideoBody(calleeIp, "49172", "49182", calleeMsisdn)); rec.Code != http.StatusCreated {
 		t.Fatalf("create video: status %d body %s", rec.Code, rec.Body)
 	}
-	req := pcf.created[0].AscReqData.Get()
+	req, _ := pcf.created[0].GetAscReqDataOk()
 	if req.GetGpsi() != "msisdn-"+calleeMsisdn || req.GetUeIpv4() != calleeIp {
 		t.Errorf("the session is not for the callee: gpsi=%s ue=%s", req.GetGpsi(), req.GetUeIpv4())
 	}
 	var flows []string
 	for _, c := range req.GetMedComponents() {
 		for _, sub := range c.GetMedSubComps() {
-			flows = append(flows, sub.FDescs...)
+			flows = append(flows, sub.GetFDescs()...)
 		}
 	}
 	for _, port := range []string{"49172", "49173", "49182", "49183"} {
@@ -171,7 +172,9 @@ func TestPcscfTwoPartyCallKeepsTheLegsApart(t *testing.T) {
 	if rec := post(engine, pathCreatePDUAudio, pcscfAudioBody(calleeIp, "49172", calleeMsisdn)); rec.Code != http.StatusCreated {
 		t.Fatalf("callee: status %d body %s", rec.Code, rec.Body)
 	}
-	if a, b := pcf.created[0].AscReqData.Get(), pcf.created[1].AscReqData.Get(); a.GetUeIpv4() == b.GetUeIpv4() || a.GetGpsi() == b.GetGpsi() {
+	a, _ := pcf.created[0].GetAscReqDataOk()
+	b, _ := pcf.created[1].GetAscReqDataOk()
+	if a.GetUeIpv4() == b.GetUeIpv4() || a.GetGpsi() == b.GetGpsi() {
 		t.Fatalf("the two legs were not kept apart: %s/%s and %s/%s", a.GetGpsi(), a.GetUeIpv4(), b.GetGpsi(), b.GetUeIpv4())
 	}
 
@@ -198,7 +201,8 @@ func TestPcscfVideoCallWithoutAnAudioLine(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status %d body %s", rec.Code, rec.Body)
 	}
-	comps := pcf.created[0].AscReqData.Get().GetMedComponents()
+	req, _ := pcf.created[0].GetAscReqDataOk()
+	comps := req.GetMedComponents()
 	if len(comps) != 1 {
 		t.Fatalf("a call without an audio line must not ask for audio, got %d components", len(comps))
 	}

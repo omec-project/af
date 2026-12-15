@@ -155,7 +155,7 @@ func medCompNs(m MediaRequest, media *factory.Media) []int32 {
 // mediaCodecs is the codec information of the SDP offer/answer, in the format of TS 29.514 clause 5.6.2.5.
 var mediaCodecs = []string{"downlink\noffer\n", "uplink\nanswer\n"}
 
-func eventsSubscription(media *factory.Media, notifUri *string) *models.EventsSubscReqData {
+func eventsSubscription(media *factory.Media, notifUri string) *models.EventsSubscReqData {
 	events := make([]models.AfEventSubscription, 0, len(media.Events))
 	for _, ev := range media.Events {
 		sub := models.NewAfEventSubscription(models.AfEventPcf(ev.Event))
@@ -169,7 +169,7 @@ func eventsSubscription(media *factory.Media, notifUri *string) *models.EventsSu
 	}
 	data := models.NewEventsSubscReqData(events)
 	data.AvrgWndw = nil // the constructor defaults it; it only matters for QoS monitoring
-	data.NotifUri = notifUri
+	data.SetNotifUri(notifUri)
 	return data
 }
 
@@ -184,7 +184,7 @@ func buildAppSessionContext(m MediaRequest, media *factory.Media, notifUri strin
 	req.SetDnn(media.Dnn)
 	req.SetGpsi("msisdn-" + m.Msisdn)
 	req.SetUeIpv4(m.UeIpv4)
-	req.EvSubsc = eventsSubscription(media, &notifUri)
+	req.SetEvSubsc(*eventsSubscription(media, notifUri))
 
 	comps := map[string]models.MediaComponent{}
 	for _, c := range mediaComponents(m, media) {

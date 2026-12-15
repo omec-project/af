@@ -37,7 +37,7 @@ var DiscoverPcfUri = func(ctx context.Context) (string, error) {
 	if result == nil {
 		return "", fmt.Errorf("NRF discovery of PCF returned no result")
 	}
-	for _, profile := range result.NfInstances {
+	for _, profile := range result.GetNfInstances() {
 		if uri := util.SearchNFServiceUri(profile, models.SERVICENAME_NPCF_POLICYAUTHORIZATION,
 			models.NFSERVICESTATUS_REGISTERED); uri != "" {
 			return uri, nil
